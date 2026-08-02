@@ -1,6 +1,7 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import random
+import requests
 
 app = FastAPI()
 
@@ -45,3 +46,45 @@ def read_root():
 def read_random_user():
     user = _generate_random_user()
     return {"name": user.name}
+
+
+# --- Rick and Morty DTO ---
+
+API_URL = "https://rickandmortyapi.com/api/character"
+UPSTREAM_ERROR_MSG = "Failed to fetch characters from the Rick and Morty API"
+
+
+class CharacterDTO(BaseModel):
+    name: str
+    is_alive: bool
+    planet: str
+
+
+def _fetch_characters() -> list[dict]:
+    try:
+        resp = requests.get(API_URL, timeout=5)
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_MSG)
+    try:
+        results = payload["results"]
+    except (KeyError, TypeError):
+        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_MSG)
+    return results
+
+
+def _map_character(raw: dict) -> CharacterDTO:
+    try:
+        name = raw["name"]
+        is_alive = raw["status"] == "Alive"
+        planet = raw["origin"]["name"]
+    except KeyError:
+        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_MSG)
+    return CharacterDTO(name=name, is_alive=is_alive, planet=planet)
+
+
+@app.get("/api/rickandmorty/")
+def read_rickandmorty():
+    # First 5 depends on the API's default result ordering, not a documented contract.
+    return [_map_character(c) for c in _fetch_characters()[:5]]
